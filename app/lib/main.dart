@@ -273,7 +273,7 @@ class _MainDashboardState extends State<MainDashboard> {
         // Agent Selector Header
         Container(
           padding: const EdgeInsets.all(12),
-          color: Theme.of(context).colorScheme.surfaceContainerHighest,
+          color: Theme.of(context).colorScheme.surfaceVariant,
           child: Row(
             children: [
               const Text("Target Agent: ", style: TextStyle(fontWeight: FontWeight.bold)),
@@ -318,7 +318,7 @@ class _MainDashboardState extends State<MainDashboard> {
                   decoration: BoxDecoration(
                     color: msg.isUser
                         ? Theme.of(context).colorScheme.primaryContainer
-                        : Theme.of(context).colorScheme.surfaceContainerHighest,
+                        : Theme.of(context).colorScheme.surfaceVariant,
                     borderRadius: BorderRadius.circular(16),
                   ),
                   child: Column(
