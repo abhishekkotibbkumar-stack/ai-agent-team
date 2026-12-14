@@ -23,6 +23,13 @@ void main() {
     expect(find.text('Researcher'), findsOneWidget);
     expect(find.text('Coder'), findsOneWidget);
     expect(find.text('Designer'), findsOneWidget);
+
+    // Scroll down to reveal Tester card
+    await tester.scrollUntilVisible(
+      find.text('Tester'),
+      100.0,
+      scrollable: find.byType(Scrollable),
+    );
     expect(find.text('Tester'), findsOneWidget);
 
     // Tap on Settings bottom navigation destination
