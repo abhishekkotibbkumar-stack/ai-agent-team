@@ -37,7 +37,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // Verify Settings title
-    expect(find.text('Settings'), findsOneWidget);
+    expect(find.widgetWithText(AppBar, 'Settings'), findsOneWidget);
     expect(find.text('Backend Configuration'), findsOneWidget);
   });
 }
