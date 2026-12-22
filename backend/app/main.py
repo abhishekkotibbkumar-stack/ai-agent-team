@@ -72,7 +72,7 @@ def chat_with_agent(request: ChatRequest):
                 f"Respond accurately and professionally according to this role."
             )
 
-        model_names = ["gemini-1.5-flash", "gemini-1.5-pro", "gemini-pro"]
+        model_names = ["gemini-2.5-flash"]
         response_text = None
         last_error = None
 
