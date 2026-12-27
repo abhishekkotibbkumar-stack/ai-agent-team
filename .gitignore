@@ -24,3 +24,7 @@ build/
 *.iws
 *.ipr
 .DS_Store
+
+# Local backup files
+backend/app/main.py.backup
+backend/app/main.py.pre_new_sdk

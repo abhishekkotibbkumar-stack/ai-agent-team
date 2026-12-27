@@ -1,81 +1,114 @@
 import os
-import pytest
-from fastapi.testclient import TestClient
 from unittest.mock import patch, MagicMock
 
+from fastapi.testclient import TestClient
 from app.main import app
 
 client = TestClient(app)
 
+
 def test_read_root():
-    """Test GET / endpoint returns expected project details."""
     response = client.get("/")
     assert response.status_code == 200
     data = response.json()
     assert data["project"] == "AI Agent Team"
     assert data["status"] == "active"
-    assert "message" in data
+
 
 def test_health_check():
-    """Test GET /health endpoint returns healthy status and API configuration state."""
     response = client.get("/health")
     assert response.status_code == 200
     data = response.json()
     assert data["status"] == "healthy"
-    assert "gemini_api_configured" in data
     assert isinstance(data["gemini_api_configured"], bool)
 
+
 def test_chat_missing_api_key():
-    """Test POST /chat handles missing GEMINI_API_KEY gracefully with an error response."""
-    old_key = os.environ.get("GEMINI_API_KEY")
-    if "GEMINI_API_KEY" in os.environ:
-        del os.environ["GEMINI_API_KEY"]
-    
-    try:
-        response = client.post("/chat", json={"prompt": "Hello AI Agent"})
-        assert response.status_code == 500
-        data = response.json()
-        assert "GEMINI_API_KEY" in data["detail"]
-    finally:
-        if old_key is not None:
-            os.environ["GEMINI_API_KEY"] = old_key
+    with patch.dict(os.environ, {}, clear=True):
+        response = client.post(
+            "/chat",
+            json={"prompt": "Hello AI Agent"}
+        )
 
-@patch("google.generativeai.GenerativeModel")
-@patch("google.generativeai.configure")
-def test_chat_success(mock_configure, mock_generative_model_class):
-    """Test POST /chat with valid payload and mocked Gemini response."""
-    os.environ["GEMINI_API_KEY"] = "mock_test_api_key"
-    
-    mock_model = MagicMock()
+    assert response.status_code == 500
+    assert "GEMINI_API_KEY" in response.json()["detail"]
+
+
+@patch.dict(os.environ, {"GEMINI_API_KEY": "mock_test_api_key"})
+@patch("app.main.genai.Client")
+def test_chat_success(mock_client_class):
+    mock_client = MagicMock()
     mock_response = MagicMock()
-    mock_response.text = "Hello! I am ready to help as your coding agent."
-    mock_model.generate_content.return_value = mock_response
-    mock_generative_model_class.return_value = mock_model
+    mock_response.text = "Hello! I am ready to help."
 
-    response = client.post("/chat", json={"prompt": "Write Python code", "agent_role": "coding_agent"})
-    
+    mock_client.models.generate_content.return_value = mock_response
+    mock_client_class.return_value = mock_client
+
+    response = client.post(
+        "/chat",
+        json={
+            "prompt": "Write Python code",
+            "agent_role": "coding_agent"
+        }
+    )
+
     assert response.status_code == 200
     data = response.json()
     assert data["status"] == "success"
     assert data["agent_role"] == "coding_agent"
-    assert data["response"] == "Hello! I am ready to help as your coding agent."
-    
-    # Verify mock calls
-    mock_configure.assert_called_once_with(api_key="mock_test_api_key")
-    mock_model.generate_content.assert_called()
+    assert data["response"] == "Hello! I am ready to help."
 
-@patch("google.generativeai.GenerativeModel")
-@patch("google.generativeai.configure")
-def test_chat_gemini_error(mock_configure, mock_generative_model_class):
-    """Test POST /chat handles Gemini API errors or exceptions correctly."""
-    os.environ["GEMINI_API_KEY"] = "mock_test_api_key"
-    
-    mock_model = MagicMock()
-    mock_model.generate_content.side_effect = Exception("Gemini API rate limit exceeded")
-    mock_generative_model_class.return_value = mock_model
+    mock_client.models.generate_content.assert_called_once()
 
-    response = client.post("/chat", json={"prompt": "Test error handling"})
-    
+
+@patch.dict(os.environ, {"GEMINI_API_KEY": "mock_test_api_key"})
+@patch("app.main.genai.Client")
+def test_chat_gemini_error(mock_client_class):
+    mock_client = MagicMock()
+    mock_client.models.generate_content.side_effect = Exception(
+        "Gemini API rate limit exceeded"
+    )
+    mock_client_class.return_value = mock_client
+
+    response = client.post(
+        "/chat",
+        json={"prompt": "Test error handling"}
+    )
+
     assert response.status_code == 500
-    data = response.json()
-    assert "detail" in data
+    assert "detail" in response.json()
+    assert "rate limit" not in response.json()["detail"].lower()
+
+
+@patch.dict(os.environ, {"GEMINI_API_KEY": "mock_test_api_key"})
+@patch("app.main.genai.Client")
+def test_chat_multipart_response(mock_client_class):
+    class MockPart:
+        text = "Multipart response works correctly."
+
+    class MockContent:
+        parts = [MockPart()]
+
+    class MockCandidate:
+        content = MockContent()
+
+    class MockResponse:
+        candidates = [MockCandidate()]
+
+        @property
+        def text(self):
+            raise ValueError(
+                "The response.text quick accessor only works for simple responses."
+            )
+
+    mock_client = MagicMock()
+    mock_client.models.generate_content.return_value = MockResponse()
+    mock_client_class.return_value = mock_client
+
+    response = client.post(
+        "/chat",
+        json={"prompt": "Test multipart response"}
+    )
+
+    assert response.status_code == 200
+    assert response.json()["response"] == "Multipart response works correctly."

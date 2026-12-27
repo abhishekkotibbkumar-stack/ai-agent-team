@@ -1,16 +1,20 @@
 import os
 import logging
 from typing import Optional
+
 from fastapi import FastAPI, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from dotenv import load_dotenv
-import google.generativeai as genai
+from google import genai
+from google.genai import types
 
 load_dotenv()
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+
+MODEL_NAME = "gemini-3.5-flash-lite"
 
 app = FastAPI(
     title="AI Agent Team API",
@@ -26,14 +30,24 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
 class ChatRequest(BaseModel):
-    prompt: str = Field(..., min_length=1, description="The prompt or question for the AI agent")
-    agent_role: Optional[str] = Field(None, description="Optional agent role (e.g., coding_agent, planner, reviewer)")
+    prompt: str = Field(
+        ...,
+        min_length=1,
+        description="The prompt or question for the AI agent"
+    )
+    agent_role: Optional[str] = Field(
+        None,
+        description="Optional AI agent role"
+    )
+
 
 class ChatResponse(BaseModel):
     response: str
     agent_role: Optional[str] = None
     status: str = "success"
+
 
 @app.get("/")
 def read_root():
@@ -43,71 +57,66 @@ def read_root():
         "message": "Welcome to AI Agent Team FastAPI Backend with Google Gemini"
     }
 
+
 @app.get("/health")
 def health_check():
-    api_key_configured = bool(os.getenv("GEMINI_API_KEY"))
     return {
         "status": "healthy",
-        "gemini_api_configured": api_key_configured
+        "gemini_api_configured": bool(os.getenv("GEMINI_API_KEY"))
     }
+
+
+def extract_response_text(result):
+    try:
+        text = result.text
+        if isinstance(text, str) and text.strip():
+            return text.strip()
+    except Exception:
+        pass
+
+    parts = []
+    for candidate in (getattr(result, "candidates", None) or []):
+        content = getattr(candidate, "content", None)
+        for part in (getattr(content, "parts", None) or []):
+            value = getattr(part, "text", None)
+            if isinstance(value, str) and value.strip():
+                parts.append(value.strip())
+
+    return "\n".join(parts) or None
 
 @app.post("/chat", response_model=ChatResponse)
 def chat_with_agent(request: ChatRequest):
+    api_key = os.getenv("GEMINI_API_KEY")
+
+    if not api_key:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="GEMINI_API_KEY environment variable is not configured."
+        )
+
     try:
-        api_key = os.getenv("GEMINI_API_KEY")
-        if not api_key:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="GEMINI_API_KEY environment variable is not set. Please configure GEMINI_API_KEY."
+        client = genai.Client(api_key=api_key)
+
+        system_instruction = (
+            "You are an expert AI agent in an AI Agent Team. "
+            "Your role is: "
+            f"{request.agent_role or 'Team Leader'}. "
+            "Respond accurately, clearly and professionally. "
+            "Give practical, step-by-step answers when appropriate."
+        )
+
+        result = client.models.generate_content(
+            model=MODEL_NAME,
+            contents=request.prompt,
+            config=types.GenerateContentConfig(
+                system_instruction=system_instruction
             )
-        
-        genai.configure(api_key=api_key)
+        )
 
-        effective_prompt = request.prompt
-        system_instruction = None
-        if request.agent_role:
-            system_instruction = (
-                f"You are an expert AI agent in an AI Agent Team. "
-                f"Your role is: {request.agent_role}. "
-                f"Respond accurately and professionally according to this role."
-            )
+        response_text = extract_response_text(result)
 
-        model_names = ["gemini-3.5-flash-lite"]
-        response_text = None
-        last_error = None
-
-        for model_name in model_names:
-            try:
-                if system_instruction:
-                    try:
-                        model = genai.GenerativeModel(model_name, system_instruction=system_instruction)
-                        res = model.generate_content(effective_prompt)
-                        if res and hasattr(res, 'text'):
-                            response_text = res.text
-                            break
-                    except TypeError:
-                        model = genai.GenerativeModel(model_name)
-                        prompt_with_role = f"[Role: {request.agent_role}]\n\n{effective_prompt}"
-                        res = model.generate_content(prompt_with_role)
-                        if res and hasattr(res, 'text'):
-                            response_text = res.text
-                            break
-                else:
-                    model = genai.GenerativeModel(model_name)
-                    res = model.generate_content(effective_prompt)
-                    if res and hasattr(res, 'text'):
-                        response_text = res.text
-                        break
-            except Exception as ex:
-                last_error = ex
-                logger.warning(f"Error calling model {model_name}: {ex}")
-                continue
-
-        if response_text is None:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Failed to generate response from Gemini API: {str(last_error or 'Unknown error')}"
-            )
+        if not response_text:
+            raise RuntimeError("Gemini returned an empty response.")
 
         return ChatResponse(
             response=response_text,
@@ -117,9 +126,9 @@ def chat_with_agent(request: ChatRequest):
 
     except HTTPException:
         raise
-    except Exception as e:
-        logger.error(f"Unexpected error in /chat: {e}", exc_info=True)
+    except Exception as exc:
+        logger.error("Gemini API error: %s", exc, exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"An unexpected error occurred: {str(e)}"
+            detail="Failed to generate response from Gemini API. Please try again later."
         )
